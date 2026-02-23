@@ -1,17 +1,17 @@
-import path from "node:path";
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { Type } from "@sinclair/typebox";
+import path from "node:path";
 import type { ExecAsk, ExecHost, ExecSecurity } from "../infra/exec-approvals.js";
+import type { ProcessSession } from "./bash-process-registry.js";
+import type { ExecToolDetails } from "./bash-tools.exec-types.js";
+import type { BashSandboxConfig } from "./bash-tools.shared.js";
 import { requestHeartbeatNow } from "../infra/heartbeat-wake.js";
 import { isDangerousHostEnvVarName } from "../infra/host-env-security.js";
 import { mergePathPrepend } from "../infra/path-prepend.js";
 import { enqueueSystemEvent } from "../infra/system-events.js";
-import type { ProcessSession } from "./bash-process-registry.js";
-import type { ExecToolDetails } from "./bash-tools.exec-types.js";
-import type { BashSandboxConfig } from "./bash-tools.shared.js";
 export { applyPathPrepend, normalizePathPrepend } from "../infra/path-prepend.js";
-import { logWarn } from "../logger.js";
 import type { ManagedRun } from "../process/supervisor/index.js";
+import { logWarn } from "../logger.js";
 import { getProcessSupervisor } from "../process/supervisor/index.js";
 import {
   addSession,
@@ -492,6 +492,23 @@ export async function runExecProcess(opts: {
       const aggregated = session.aggregated.trim();
       if (status === "completed") {
         const exitCode = exit.exitCode ?? 0;
+        // Treat critical exit codes as failures rather than successful completions.
+        // This ensures cron jobs and error counters properly track these as errors.
+        const isCriticalError =
+          exitCode === 126 || // Command found but not executable
+          exitCode === 127; // Command not found
+        if (isCriticalError) {
+          const reason = exitCode === 127 ? "Command not found" : "Command not executable";
+          return {
+            status: "failed",
+            exitCode,
+            exitSignal: exit.exitSignal,
+            durationMs,
+            aggregated,
+            timedOut: false,
+            reason: aggregated ? `${aggregated}\n\n${reason}` : reason,
+          };
+        }
         const exitMsg = exitCode !== 0 ? `\n\n(Command exited with code ${exitCode})` : "";
         return {
           status: "completed",

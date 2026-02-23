@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
+import { retryHttpAsync } from "../infra/retry-http.js";
 import { extractBatchErrorMessage, formatUnavailableBatchError } from "./batch-error-utils.js";
 import { postJsonWithRetry } from "./batch-http.js";
 import { applyEmbeddingBatchOutputLine } from "./batch-output.js";
@@ -80,13 +81,13 @@ async function fetchVoyageBatchStatus(params: {
   batchId: string;
 }): Promise<VoyageBatchStatus> {
   const baseUrl = normalizeBatchBaseUrl(params.client);
-  const res = await fetch(`${baseUrl}/batches/${params.batchId}`, {
-    headers: buildBatchHeaders(params.client, { json: true }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`voyage batch status failed: ${res.status} ${text}`);
-  }
+  const res = await retryHttpAsync(
+    () =>
+      fetch(`${baseUrl}/batches/${params.batchId}`, {
+        headers: buildBatchHeaders(params.client, { json: true }),
+      }),
+    { label: "voyage-batch-status" },
+  );
   return (await res.json()) as VoyageBatchStatus;
 }
 
@@ -96,13 +97,13 @@ async function readVoyageBatchError(params: {
 }): Promise<string | undefined> {
   try {
     const baseUrl = normalizeBatchBaseUrl(params.client);
-    const res = await fetch(`${baseUrl}/files/${params.errorFileId}/content`, {
-      headers: buildBatchHeaders(params.client, { json: true }),
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`voyage batch error file content failed: ${res.status} ${text}`);
-    }
+    const res = await retryHttpAsync(
+      () =>
+        fetch(`${baseUrl}/files/${params.errorFileId}/content`, {
+          headers: buildBatchHeaders(params.client, { json: true }),
+        }),
+      { label: "voyage-batch-error-file" },
+    );
     const text = await res.text();
     if (!text.trim()) {
       return undefined;
@@ -211,30 +212,30 @@ export async function runVoyageEmbeddingBatches(params: {
       const completed =
         batchInfo.status === "completed"
           ? {
-              outputFileId: batchInfo.output_file_id ?? "",
-              errorFileId: batchInfo.error_file_id ?? undefined,
-            }
+            outputFileId: batchInfo.output_file_id ?? "",
+            errorFileId: batchInfo.error_file_id ?? undefined,
+          }
           : await waitForVoyageBatch({
-              client: params.client,
-              batchId: batchInfo.id,
-              wait: params.wait,
-              pollIntervalMs: params.pollIntervalMs,
-              timeoutMs: params.timeoutMs,
-              debug: params.debug,
-              initial: batchInfo,
-            });
+            client: params.client,
+            batchId: batchInfo.id,
+            wait: params.wait,
+            pollIntervalMs: params.pollIntervalMs,
+            timeoutMs: params.timeoutMs,
+            debug: params.debug,
+            initial: batchInfo,
+          });
       if (!completed.outputFileId) {
         throw new Error(`voyage batch ${batchInfo.id} completed without output file`);
       }
 
       const baseUrl = normalizeBatchBaseUrl(params.client);
-      const contentRes = await fetch(`${baseUrl}/files/${completed.outputFileId}/content`, {
-        headers: buildBatchHeaders(params.client, { json: true }),
-      });
-      if (!contentRes.ok) {
-        const text = await contentRes.text();
-        throw new Error(`voyage batch file content failed: ${contentRes.status} ${text}`);
-      }
+      const contentRes = await retryHttpAsync(
+        () =>
+          fetch(`${baseUrl}/files/${completed.outputFileId}/content`, {
+            headers: buildBatchHeaders(params.client, { json: true }),
+          }),
+        { label: "voyage-batch-output-file" },
+      );
 
       const errors: string[] = [];
       const remaining = new Set(group.map((request) => request.custom_id));

@@ -4,9 +4,12 @@ import { retryAsync } from "./retry.js";
 
 export type RetryLogger = (msg: string) => void;
 
+type ResponseValidator = (res: Response) => Promise<Response>;
+
 export type RetryHttpOptions = RetryOptions & {
   label: string;
   logger?: RetryLogger;
+  validateResponse?: ResponseValidator;
 };
 
 // HTTP status codes that are safe to retry
@@ -60,30 +63,33 @@ export function isHttpRetryable(err: unknown): boolean {
   return false;
 }
 
-function logRetryAttemptFailed(logger: RetryLogger, info: RetryInfo) {
+export async function retryHttpAsync<R>(
+  fn: () => Promise<Response>,
+  options: RetryHttpOptions,
+): Promise<Response> {
+  const { logger = console.warn, validateResponse = defaultResponseValidator(options), ...retryOptions } = options;
+  const response = await retryAsync(fn, {
+    ...retryOptions,
+    shouldRetry: (err) => isHttpRetryable(err),
+    onRetry: (info) => defaultOnRetry(logger, info)
+  });
+  return validateResponse(response);
+}
+
+function defaultOnRetry(logger: RetryLogger, info: RetryInfo) {
   const errMsg = info.err instanceof Error ? info.err.message : String(info.err);
   const labelPart = info.label ? `[${info.label}] ` : "";
   logger(`${labelPart}Retry ${info.attempt}/${info.maxAttempts} failed: ${errMsg}`);
 }
 
-export async function retryHttpAsync(
-  fn: () => Promise<Response>,
-  options: RetryHttpOptions,
-): Promise<Response> {
-  const { logger = console.warn, ...retryOptions } = options;
-  const result = await retryAsync(fn, {
-    ...retryOptions,
-    shouldRetry: (err) => isHttpRetryable(err),
-    onRetry: (info) => logRetryAttemptFailed(logger, info),
-  });
-  return validateResponseOk(result, options.label);
-}
-
-export function validateResponseOk(res: Response, context: string): Response {
-  if (!res.ok) {
-    const err = new Error(`${context}: ${res.status} ${res.statusText}`);
-    (err as Error & { status?: number }).status = res.status;
-    throw err;
-  }
-  return res;
+function defaultResponseValidator(options: RetryHttpOptions): ResponseValidator {
+  const { label } = options;
+  return async (res: Response) => {
+    if (!res.ok) {
+      const err = new Error(`${label}: HTTP ${res.status} ${res.statusText}`);
+      (err as Error & { status?: number }).status = res.status;
+      throw err;
+    }
+    return res;
+  };
 }

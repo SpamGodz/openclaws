@@ -160,7 +160,8 @@ export async function sendMessageFeishu(
       data: {
         content,
         msg_type: msgType,
-      },
+        reply_in_thread: true,
+      } satisfies { content: string; msg_type: string; reply_in_thread: boolean },
     });
     assertFeishuMessageApiSuccess(response, "Feishu reply failed");
     return toFeishuSendResult(response, receiveId);
@@ -208,7 +209,8 @@ export async function sendCardFeishu(params: SendFeishuCardParams): Promise<Feis
       data: {
         content,
         msg_type: "interactive",
-      },
+        reply_in_thread: true,
+      } satisfies { content: string; msg_type: string; reply_in_thread: boolean },
     });
     assertFeishuMessageApiSuccess(response, "Feishu card reply failed");
     return toFeishuSendResult(response, receiveId);
